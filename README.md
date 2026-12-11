@@ -28,6 +28,9 @@ val lokaliseClient = Lokalise("[API_TOKEN]")
 Optional, you can set `fullLoggingEnabled` to `true` to enable logging for
 the HTTP communication.
 
+Optional, you can set `maxRetriesOnTooManyRequests` to retry requests answered with
+`429 Too many requests` with an exponential delay. Retrying is disabled by default.
+
 ## Download
 
 ### Add the repository

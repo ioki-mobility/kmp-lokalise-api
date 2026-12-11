@@ -14,6 +14,7 @@ import com.ioki.lokalise.api.stubs.errorJson
 import com.ioki.lokalise.api.stubs.retrieveProcessAsyncExportJson
 import com.ioki.lokalise.api.stubs.retrieveProcessFileImportJson
 import com.ioki.lokalise.api.stubs.retrieveProjectJson
+import com.ioki.lokalise.api.stubs.tooManyRequestsJson
 import com.ioki.lokalise.api.stubs.uploadFileJson
 import com.ioki.result.Result
 import io.kotest.matchers.collections.shouldContainAll
@@ -29,7 +30,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.util.flattenEntries
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 
 class LokaliseClientTest {
@@ -37,7 +38,7 @@ class LokaliseClientTest {
     @Test
     fun `test result value with error on retrieveProject but doesn't matter where`() = runLokaliseTest(
         errorJson,
-        HttpStatusCode.NotFound,
+        listOf(HttpStatusCode.NotFound),
     ) { lokalise, mockEngine ->
         val result = lokalise.retrieveProject("projectId")
 
@@ -77,7 +78,7 @@ class LokaliseClientTest {
     @Test
     fun `test result value with error on allProjects but doesn't matter where`() = runLokaliseTest(
         errorJson,
-        HttpStatusCode.NotFound,
+        listOf(HttpStatusCode.NotFound),
     ) { lokalise, mockEngine ->
         val result = lokalise.allProjects()
 
@@ -302,6 +303,55 @@ class LokaliseClientTest {
         requestData.assertHeadersAndContentType()
     }
 
+    @Test
+    fun `test request is retried on 429 until it succeeds`() = runLokaliseTest(
+        httpJsonResponse = retrieveProjectJson,
+        httpStatusCodes = listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests, HttpStatusCode.OK),
+        maxRetriesOnTooManyRequests = 5,
+    ) { lokalise, mockEngine ->
+        val result = lokalise.retrieveProject("projectId")
+
+        result.shouldBeInstanceOf<Result.Success<RetrieveProjectResponse>>()
+        mockEngine.requestHistory.size shouldBe 3
+    }
+
+    @Test
+    fun `test request fails after max retries on 429`() = runLokaliseTest(
+        httpJsonResponse = tooManyRequestsJson,
+        httpStatusCodes = List(4) { HttpStatusCode.TooManyRequests },
+        maxRetriesOnTooManyRequests = 3,
+    ) { lokalise, mockEngine ->
+        val result = lokalise.retrieveProject("projectId")
+
+        result.shouldBeInstanceOf<Result.Failure<Error>> {
+            it.error.code shouldBe 429
+        }
+        mockEngine.requestHistory.size shouldBe 4
+    }
+
+    @Test
+    fun `test request is not retried on 429 by default`() = runLokaliseTest(
+        httpJsonResponse = tooManyRequestsJson,
+        httpStatusCodes = listOf(HttpStatusCode.TooManyRequests),
+    ) { lokalise, mockEngine ->
+        val result = lokalise.retrieveProject("projectId")
+
+        result.shouldBeInstanceOf<Result.Failure<Error>>()
+        mockEngine.requestHistory.size shouldBe 1
+    }
+
+    @Test
+    fun `test request is not retried on other errors`() = runLokaliseTest(
+        httpJsonResponse = errorJson,
+        httpStatusCodes = listOf(HttpStatusCode.InternalServerError),
+        maxRetriesOnTooManyRequests = 5,
+    ) { lokalise, mockEngine ->
+        val result = lokalise.retrieveProject("projectId")
+
+        result.shouldBeInstanceOf<Result.Failure<Error>>()
+        mockEngine.requestHistory.size shouldBe 1
+    }
+
     private fun HttpRequestData.assertHeadersAndContentType() {
         headers.flattenEntries().sortedBy { it.first }.shouldContainAll(
             "Accept" to "application/json",
@@ -316,25 +366,34 @@ class LokaliseClientTest {
 
     private fun runLokaliseTest(
         httpJsonResponse: String,
-        httpStatusCode: HttpStatusCode = HttpStatusCode.OK,
+        httpStatusCodes: List<HttpStatusCode> = listOf(HttpStatusCode.OK),
+        maxRetriesOnTooManyRequests: Int = 0,
         block: suspend (Lokalise, MockEngine) -> Unit,
-    ) = runBlocking {
-        val engine = createMockEngine(httpJsonResponse, httpStatusCode)
-        val lokalise = createLokalise(engine)
+    ) = runTest {
+        val engine = createMockEngine(httpJsonResponse, httpStatusCodes)
+        val lokalise = createLokalise(engine, maxRetriesOnTooManyRequests = maxRetriesOnTooManyRequests)
         block(lokalise, engine)
     }
 }
 
-private fun createMockEngine(content: String, statusCode: HttpStatusCode): MockEngine = MockEngine { _ ->
-    respond(
-        content = content,
-        headers = headersOf("Content-Type", ContentType.Application.Json.toString()),
-        status = statusCode,
-    )
+private fun createMockEngine(content: String, statusCodes: List<HttpStatusCode>): MockEngine {
+    val statusCodeIterator = statusCodes.iterator()
+    return MockEngine { _ ->
+        respond(
+            content = content,
+            headers = headersOf("Content-Type", ContentType.Application.Json.toString()),
+            status = statusCodeIterator.next(),
+        )
+    }
 }
 
-private fun createLokalise(httpClientEngine: HttpClientEngine, token: String = "sec3tT0k3n"): Lokalise = Lokalise(
+private fun createLokalise(
+    httpClientEngine: HttpClientEngine,
+    token: String = "sec3tT0k3n",
+    maxRetriesOnTooManyRequests: Int = 0,
+): Lokalise = Lokalise(
     token = token,
     fullLoggingEnabled = true,
+    maxRetriesOnTooManyRequests = maxRetriesOnTooManyRequests,
     httpClientEngine = httpClientEngine,
 )

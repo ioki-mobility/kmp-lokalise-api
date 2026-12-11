@@ -8,3 +8,12 @@ val errorJson = """
   }
 }
 """.trimIndent()
+
+val tooManyRequestsJson = """
+{
+  "error":{
+    "message": "Too many requests. Cool your jets and try again in a bit",
+    "code": 429
+  }
+}
+""".trimIndent()

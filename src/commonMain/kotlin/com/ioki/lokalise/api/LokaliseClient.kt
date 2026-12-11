@@ -17,6 +17,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
@@ -27,6 +28,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
@@ -93,8 +95,18 @@ interface LokaliseQueuedProcesses {
 
 /**
  * Creates a new [Lokalise] object.
+ *
+ * Set [maxRetriesOnTooManyRequests] to retry requests answered with 429 "Too many requests"
+ * with an exponential delay. Retrying is disabled by default.
+ * See also [API rate limits](https://developers.lokalise.com/reference/api-rate-limits)
  */
-fun Lokalise(token: String, fullLoggingEnabled: Boolean = false): Lokalise = Lokalise(token, fullLoggingEnabled, null)
+fun Lokalise(token: String, fullLoggingEnabled: Boolean = false, maxRetriesOnTooManyRequests: Int = 0): Lokalise =
+    Lokalise(
+        token = token,
+        fullLoggingEnabled = fullLoggingEnabled,
+        maxRetriesOnTooManyRequests = maxRetriesOnTooManyRequests,
+        httpClientEngine = null,
+    )
 
 /**
  * Creates a new [Lokalise] object.
@@ -102,6 +114,7 @@ fun Lokalise(token: String, fullLoggingEnabled: Boolean = false): Lokalise = Lok
 internal fun Lokalise(
     token: String,
     fullLoggingEnabled: Boolean = false,
+    maxRetriesOnTooManyRequests: Int = 0,
     httpClientEngine: HttpClientEngine? = null,
 ): Lokalise {
     val clientConfig: HttpClientConfig<*>.() -> Unit = {
@@ -114,6 +127,15 @@ internal fun Lokalise(
         }
         install(Logging) {
             level = if (fullLoggingEnabled) LogLevel.ALL else LogLevel.HEADERS
+        }
+        if (maxRetriesOnTooManyRequests > 0) {
+            install(HttpRequestRetry) {
+                noRetry()
+                retryIf(maxRetriesOnTooManyRequests) { _, response ->
+                    response.status == HttpStatusCode.TooManyRequests
+                }
+                exponentialDelay()
+            }
         }
 
         defaultRequest {
