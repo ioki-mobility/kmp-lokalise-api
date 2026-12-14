@@ -16,7 +16,7 @@ common-test-kotest = "io.kotest:kotest-assertions-core:6.2.7"
 common-test-coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"
 
 jvm-ktor-client = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
-jvm-ktor-logging = "ch.qos.logback:logback-classic:1.6.3"
+jvm-ktor-logging = "ch.qos.logback:logback-classic:1.6.8"
 
 macos-ktor-client = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
 
